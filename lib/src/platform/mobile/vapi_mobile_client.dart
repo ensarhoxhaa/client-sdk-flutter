@@ -51,8 +51,6 @@ class VapiMobileClient implements VapiClientInterface {
       throw const VapiMissingAssistantException();
     }
 
-    await _requestMicrophonePermission();
-
     final apiResponse = await _createVapiCall(
       assistantId: assistantId,
       assistant: assistant,
