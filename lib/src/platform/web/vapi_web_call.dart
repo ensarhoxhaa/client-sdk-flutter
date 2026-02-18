@@ -4,6 +4,7 @@ import 'dart:js_interop';
 import '../../vapi_call_interface.dart';
 import '../../shared/errors.dart';
 import '../../shared/exceptions.dart';
+import '../../shared/cancellation_token.dart';
 import '../../shared/vapi_event.dart';
 import '../../shared/vapi_audio_device.dart';
 import '../../shared/vapi_call_status.dart';
@@ -114,11 +115,16 @@ class VapiWebCall implements VapiCall {
   ///
   /// This method parses the JavaScript call object, sets up event listeners,
   /// and optionally waits for the call to become active.
+  /// [cancellationToken] can be used to cancel the operation.
   static Future<VapiWebCall> create(
     VapiJs vapiJs,
     AssistantConfig assistantConfig, {
     bool waitUntilActive = false,
+    CancellationToken? cancellationToken,
   }) async {
+    // Check for cancellation before starting
+    cancellationToken?.throwIfCancelled('Call start cancelled');
+
     // Listen for the 'listening' event to track connection status
     vapiJs.on(
         "listening",
@@ -132,6 +138,9 @@ class VapiWebCall implements VapiCall {
 
     late final JSObject jsCallData;
     try {
+      // Check for cancellation before making the JS call
+      cancellationToken?.throwIfCancelled('Call start cancelled before JS call');
+
       jsCallData = await vapiJs
           .start(jsAssistantValue,
               assistantConfig.assistantOverrides.jsify() as JSObject)
@@ -143,6 +152,9 @@ class VapiWebCall implements VapiCall {
       // has succeeds with a non-200 status code - most likely Vapi Web SDK throws
       throw VapiClientCreationError('Failed to start web call: $e');
     }
+
+    // Check for cancellation after JS call completes
+    cancellationToken?.throwIfCancelled('Call start cancelled after JS call');
 
     final callDataTmp = jsCallData.dartify() as Map<Object?, Object?>;
     final callData = Map<String, dynamic>.from(callDataTmp);
@@ -176,8 +188,19 @@ class VapiWebCall implements VapiCall {
     );
 
     if (waitUntilActive) {
-      await call._activeCallCompleter.future;
+      if (cancellationToken != null) {
+        // Race between becoming active and cancellation
+        await Future.any([
+          call._activeCallCompleter.future,
+          cancellationToken.whenCancelled.then((_) {
+            throw const CancelledException('Call cancelled while waiting to become active');
+          }),
+        ]);
+      } else {
+        await call._activeCallCompleter.future;
+      }
     }
+    
     return call;
   }
 

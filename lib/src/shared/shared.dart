@@ -5,6 +5,7 @@
 library shared;
 
 export 'assistant_config.dart';
+export 'cancellation_token.dart';
 export 'errors.dart';
 export 'exceptions.dart';
 export 'retry_utils.dart';

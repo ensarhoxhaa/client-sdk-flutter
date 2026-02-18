@@ -9,6 +9,7 @@ import '../../vapi_call_interface.dart';
 import '../../shared/exceptions.dart';
 import '../../shared/assistant_config.dart';
 import '../../shared/retry_utils.dart';
+import '../../shared/cancellation_token.dart';
 import 'vapi_mobile_call.dart';
 
 /// Mobile-specific implementation of the Vapi client.
@@ -48,23 +49,43 @@ class VapiMobileClient implements VapiClientInterface {
     Map<String, dynamic> assistantOverrides = const {},
     Duration clientCreationTimeoutDuration = const Duration(seconds: 10),
     bool waitUntilActive = false,
+    CancellationToken? cancellationToken,
   }) async {
     if (assistantId == null && assistant == null) {
       throw const VapiMissingAssistantException();
     }
 
+    // Check for cancellation before starting
+    cancellationToken?.throwIfCancelled('Call start cancelled before beginning');
+
     final apiResponse = await _createVapiCall(
       assistantId: assistantId,
       assistant: assistant,
       assistantOverrides: assistantOverrides,
+      cancellationToken: cancellationToken,
     );
 
-    final client =
-        await _createClientWithRetries(clientCreationTimeoutDuration);
+    // Check for cancellation after API call
+    cancellationToken?.throwIfCancelled('Call start cancelled after API call');
+
+    final client = await _createClientWithRetries(
+      clientCreationTimeoutDuration,
+      cancellationToken: cancellationToken,
+    );
+
+    // Check for cancellation after client creation
+    if (cancellationToken?.isCancelled ?? false) {
+      client.dispose();
+      throw const CancelledException('Call start cancelled after client creation');
+    }
 
     try {
-      return await VapiMobileCall.create(client, apiResponse,
-          waitUntilActive: waitUntilActive);
+      return await VapiMobileCall.create(
+        client,
+        apiResponse,
+        waitUntilActive: waitUntilActive,
+        cancellationToken: cancellationToken,
+      );
     } catch (e) {
       client.dispose();
       rethrow;
@@ -103,13 +124,19 @@ class VapiMobileClient implements VapiClientInterface {
   /// The request includes retry logic with exponential backoff to handle
   /// transient network failures. Only network errors and 5xx server errors
   /// are retried; 4xx client errors (authentication, validation) fail immediately.
+  ///
+  /// [cancellationToken] can be used to cancel the operation at any point.
   Future<Map<String, dynamic>> _createVapiCall({
     String? assistantId,
     Map<String, dynamic>? assistant,
     Map<String, dynamic> assistantOverrides = const {},
+    CancellationToken? cancellationToken,
   }) async {
     return await retryWithBackoff(
       () async {
+        // Check for cancellation before each attempt
+        cancellationToken?.throwIfCancelled('Call creation cancelled');
+
         final url = Uri.parse('$apiBaseUrl/call/web');
         final headers = {
           'Authorization': 'Bearer $publicKey',
@@ -154,6 +181,11 @@ class VapiMobileClient implements VapiClientInterface {
         backoffMultiplier: 2.0,
         maxDelay: const Duration(seconds: 10),
         retryIf: (error) {
+          // Don't retry if cancelled
+          if (error is CancelledException) {
+            return false;
+          }
+
           // Retry on network/connection errors
           if (error is SocketException ||
               error is TimeoutException ||
@@ -175,6 +207,9 @@ class VapiMobileClient implements VapiClientInterface {
         },
       ),
       onRetry: (attempt, error) {
+        // Check for cancellation before retrying
+        cancellationToken?.throwIfCancelled('Call creation cancelled before retry');
+        
         // Log retry attempts for debugging
         // You can add your logging mechanism here
         // print('Retrying API call... attempt $attempt of 3. Error: $error');
@@ -187,17 +222,28 @@ class VapiMobileClient implements VapiClientInterface {
   /// Network conditions and device states can cause client creation to fail.
   /// This method implements exponential backoff retry logic to handle
   /// transient failures gracefully.
+  ///
+  /// [cancellationToken] can be used to cancel the operation at any point.
   Future<CallClient> _createClientWithRetries(
-    Duration clientCreationTimeoutDuration,
-  ) async {
+    Duration clientCreationTimeoutDuration, {
+    CancellationToken? cancellationToken,
+  }) async {
     const maxRetries = 5;
 
     for (int attempt = 1; attempt <= maxRetries; attempt++) {
       try {
+        // Check for cancellation before each attempt
+        cancellationToken?.throwIfCancelled('Client creation cancelled');
+
         final client =
             await _createClientWithTimeout(clientCreationTimeoutDuration);
         return client;
       } catch (error) {
+        // Don't retry if cancelled
+        if (error is CancelledException) {
+          rethrow;
+        }
+
         if (attempt >= maxRetries) {
           rethrow;
         }

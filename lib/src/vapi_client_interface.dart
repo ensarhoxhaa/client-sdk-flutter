@@ -1,4 +1,5 @@
 import 'vapi_call_interface.dart';
+import 'shared/cancellation_token.dart';
 
 const String defaultApiBaseUrl = 'https://api.vapi.ai';
 
@@ -29,16 +30,19 @@ abstract interface class VapiClientInterface {
   ///
   /// [assistantOverrides] allows overriding assistant settings or setting template variables.
   /// [waitUntilActive] determines whether to wait until the call becomes active before returning.
+  /// [cancellationToken] allows cancelling the operation before it completes.
   ///
   /// Returns a [VapiCall] instance for interacting with the call.
   ///
   /// Throws [VapiException] if the call cannot be started.
+  /// Throws [CancelledException] if the operation is cancelled via [cancellationToken].
   Future<VapiCall> start({
     String? assistantId,
     Map<String, dynamic>? assistant,
     Map<String, dynamic> assistantOverrides = const {},
     Duration clientCreationTimeoutDuration = const Duration(seconds: 10),
     bool waitUntilActive = false,
+    CancellationToken? cancellationToken,
   });
 
   /// Releases any resources held by this client.

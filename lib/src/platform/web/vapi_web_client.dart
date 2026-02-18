@@ -9,6 +9,7 @@ import '../../vapi_call_interface.dart';
 import '../../shared/exceptions.dart';
 import '../../shared/errors.dart';
 import '../../shared/assistant_config.dart';
+import '../../shared/cancellation_token.dart';
 import 'vapi_web_call.dart';
 import 'vapi_js_interop.dart';
 
@@ -94,7 +95,11 @@ class VapiWebClient implements VapiClientInterface {
     Map<String, dynamic> assistantOverrides = const {},
     Duration clientCreationTimeoutDuration = const Duration(seconds: 10),
     bool waitUntilActive = false,
+    CancellationToken? cancellationToken,
   }) async {
+    // Check for cancellation before starting
+    cancellationToken?.throwIfCancelled('Call start cancelled');
+
     final assistantConfig = AssistantConfig(
         assistantId: assistantId,
         assistant: assistant,
@@ -105,6 +110,7 @@ class VapiWebClient implements VapiClientInterface {
         _vapiJs,
         assistantConfig,
         waitUntilActive: waitUntilActive,
+        cancellationToken: cancellationToken,
       );
     } catch (e) {
       if (e is VapiException || e is VapiError) {

@@ -18,6 +18,7 @@ class _MyAppState extends State<MyApp> {
   String buttonText = 'Start Call';
   bool isLoading = false;
   bool isCallStarted = false;
+  CancellationToken? _cancellationToken;
 
   VapiClient? vapiClient;
   VapiCall? currentCall;
@@ -55,9 +56,16 @@ class _MyAppState extends State<MyApp> {
   }
 
   Future<void> _onButtonPressed() async {
+    // If loading, cancel the operation
+    if (isLoading) {
+      _cancelCallStart();
+      return;
+    }
+
     setState(() {
-      buttonText = 'Loading...';
+      buttonText = 'Cancel';
       isLoading = true;
+      _cancellationToken = CancellationToken();
     });
 
     try {
@@ -66,15 +74,34 @@ class _MyAppState extends State<MyApp> {
       vapiClient ??= VapiClient(_publicKeyController.text.trim());
 
       if (!isCallStarted) {
-        // Start a new call using assistant ID
-        final call = await vapiClient!
-            .start(assistantId: _assistantIdController.text.trim());
+        // Start a new call using assistant ID with cancellation support
+        final call = await vapiClient!.start(
+          assistantId: _assistantIdController.text.trim(),
+          cancellationToken: _cancellationToken,
+        );
 
         currentCall = call;
         call.onEvent.listen(_handleCallEvents);
       } else {
         // End the current call
         await currentCall?.stop();
+      }
+    } on CancelledException catch (e) {
+      // Handle cancellation gracefully
+      debugPrint('Call start cancelled: $e');
+      if (mounted) {
+        setState(() {
+          buttonText = 'Start Call';
+          isLoading = false;
+        });
+        
+        // Show cancellation message
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Call start cancelled'),
+            duration: Duration(seconds: 2),
+          ),
+        );
       }
     } catch (e) {
       debugPrint('Error: $e');
@@ -99,7 +126,18 @@ class _MyAppState extends State<MyApp> {
           ),
         );
       }
+    } finally {
+      _cancellationToken = null;
     }
+  }
+
+  void _cancelCallStart() {
+    debugPrint('Cancelling call start...');
+    _cancellationToken?.cancel();
+    setState(() {
+      buttonText = 'Start Call';
+      isLoading = false;
+    });
   }
 
   @override
@@ -137,7 +175,12 @@ class _MyAppState extends State<MyApp> {
             ),
             const SizedBox(height: 32),
             ElevatedButton(
-              onPressed: isLoading ? null : _onButtonPressed,
+              onPressed: _onButtonPressed,
+              style: ElevatedButton.styleFrom(
+                backgroundColor: isLoading ? Colors.red : Colors.blue,
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 16),
+              ),
               child: Text(buttonText),
             ),
             const SizedBox(height: 16),

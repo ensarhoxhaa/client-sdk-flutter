@@ -62,3 +62,26 @@ class VapiCallInProgressException extends VapiException {
 class VapiCallEndedException extends VapiException {
   const VapiCallEndedException() : super('Call has ended');
 }
+
+/// Thrown when an operation is cancelled by a cancellation token.
+///
+/// This exception is thrown when a long-running operation (such as starting a call)
+/// is cancelled before it completes. This allows for graceful termination and
+/// cleanup of resources.
+///
+/// Example:
+/// ```dart
+/// final token = CancellationToken();
+/// try {
+///   final call = await vapi.start(
+///     assistantId: 'assistant-id',
+///     cancellationToken: token,
+///   );
+/// } on CancelledException catch (e) {
+///   print('Call start was cancelled: $e');
+/// }
+/// ```
+class CancelledException extends VapiException {
+  const CancelledException([String message = 'Operation was cancelled'])
+      : super(message);
+}

@@ -5,6 +5,7 @@ import 'package:daily_flutter/daily_flutter.dart';
 
 import '../../vapi_call_interface.dart';
 import '../../shared/exceptions.dart';
+import '../../shared/cancellation_token.dart';
 import '../../shared/vapi_event.dart';
 import '../../shared/vapi_audio_device.dart';
 import '../../shared/vapi_call_status.dart';
@@ -149,12 +150,17 @@ class VapiMobileCall implements VapiCall {
   /// Factory method to create a VapiCall with an initialized client and API response data
   ///
   /// This method parses the API response, sets up the call client and joins the call.
-  /// If [waitUntilActive] is true, it will wait until the assistant starts listening
+  /// If [waitUntilActive] is true, it will wait until the assistant starts listening.
+  /// [cancellationToken] can be used to cancel the operation during the join phase.
   static Future<VapiMobileCall> create(
     CallClient callClient,
     Map<String, dynamic> apiResponse, {
     bool waitUntilActive = false,
+    CancellationToken? cancellationToken,
   }) async {
+    // Check for cancellation before parsing
+    cancellationToken?.throwIfCancelled('Call creation cancelled');
+
     // Parse the API response
     final id = apiResponse['id'] as String;
     final orgId = apiResponse['orgId'] as String;
@@ -184,11 +190,27 @@ class VapiMobileCall implements VapiCall {
       assistantOverrides,
     );
 
+    // Check for cancellation before joining
+    cancellationToken?.throwIfCancelled('Call creation cancelled before join');
+
     await call._joinCall(webCallUrl);
+
+    // Check for cancellation after join
+    cancellationToken?.throwIfCancelled('Call creation cancelled after join');
 
     // Wait for the call to become active if requested
     if (waitUntilActive) {
-      await call._activeCallCompleter.future;
+      if (cancellationToken != null) {
+        // Race between becoming active and cancellation
+        await Future.any([
+          call._activeCallCompleter.future,
+          cancellationToken.whenCancelled.then((_) {
+            throw const CancelledException('Call cancelled while waiting to become active');
+          }),
+        ]);
+      } else {
+        await call._activeCallCompleter.future;
+      }
     }
 
     return call;

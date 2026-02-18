@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'vapi_client_interface.dart';
 import 'vapi_call_interface.dart';
 import 'shared/exceptions.dart';
+import 'shared/cancellation_token.dart';
 
 // Import implementations directly - tree shaking will handle unused code
 
@@ -89,6 +90,7 @@ class VapiClient implements VapiClientInterface {
   /// [assistantOverrides] allows you to override assistant settings for this call.
   /// [waitUntilActive] determines whether to wait until the call is active before returning.
   /// When true, the method will wait for the assistant to start listening before returning.
+  /// [cancellationToken] allows you to cancel the operation before it completes.
   ///
   /// Returns a [VapiCall] instance that can be used to interact with the call.
   ///
@@ -98,6 +100,7 @@ class VapiClient implements VapiClientInterface {
   /// - [VapiClientTimeoutException] if client creation times out
   /// - [VapiClientCreationFailedException] if client creation fails
   /// - [VapiMaxRetriesExceededException] if maximum retry attempts are exceeded
+  /// - [CancelledException] if the operation is cancelled via [cancellationToken]
   @override
   Future<VapiCall> start({
     String? assistantId,
@@ -105,6 +108,7 @@ class VapiClient implements VapiClientInterface {
     Map<String, dynamic> assistantOverrides = const {},
     Duration clientCreationTimeoutDuration = const Duration(seconds: 10),
     bool waitUntilActive = false,
+    CancellationToken? cancellationToken,
   }) {
     return _implementation.start(
       assistantId: assistantId,
@@ -112,6 +116,7 @@ class VapiClient implements VapiClientInterface {
       assistantOverrides: assistantOverrides,
       clientCreationTimeoutDuration: clientCreationTimeoutDuration,
       waitUntilActive: waitUntilActive,
+      cancellationToken: cancellationToken,
     );
   }
 
