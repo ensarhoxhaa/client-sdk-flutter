@@ -7,6 +7,7 @@ library shared;
 export 'assistant_config.dart';
 export 'errors.dart';
 export 'exceptions.dart';
+export 'retry_utils.dart';
 export 'vapi_event.dart';
 export 'vapi_audio_device.dart';
 export 'vapi_call_status.dart';

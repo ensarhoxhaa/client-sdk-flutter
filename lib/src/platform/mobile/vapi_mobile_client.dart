@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'package:http/http.dart' as http;
 import 'package:daily_flutter/daily_flutter.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -7,6 +8,7 @@ import '../../vapi_client_interface.dart';
 import '../../vapi_call_interface.dart';
 import '../../shared/exceptions.dart';
 import '../../shared/assistant_config.dart';
+import '../../shared/retry_utils.dart';
 import 'vapi_mobile_call.dart';
 
 /// Mobile-specific implementation of the Vapi client.
@@ -97,38 +99,87 @@ class VapiMobileClient implements VapiClientInterface {
   ///
   /// This method handles the HTTP request to create a new call session
   /// and validates the response before returning.
+  ///
+  /// The request includes retry logic with exponential backoff to handle
+  /// transient network failures. Only network errors and 5xx server errors
+  /// are retried; 4xx client errors (authentication, validation) fail immediately.
   Future<Map<String, dynamic>> _createVapiCall({
     String? assistantId,
     Map<String, dynamic>? assistant,
     Map<String, dynamic> assistantOverrides = const {},
   }) async {
-    final url = Uri.parse('$apiBaseUrl/call/web');
-    final headers = {
-      'Authorization': 'Bearer $publicKey',
-      'Content-Type': 'application/json',
-    };
+    return await retryWithBackoff(
+      () async {
+        final url = Uri.parse('$apiBaseUrl/call/web');
+        final headers = {
+          'Authorization': 'Bearer $publicKey',
+          'Content-Type': 'application/json',
+        };
 
-    final assistantConfig = AssistantConfig(
-        assistantId: assistantId,
-        assistant: assistant,
-        assistantOverrides: assistantOverrides);
+        final assistantConfig = AssistantConfig(
+            assistantId: assistantId,
+            assistant: assistant,
+            assistantOverrides: assistantOverrides);
 
-    final response = await http.post(
-      url,
-      headers: headers,
-      body: jsonEncode(assistantConfig.createRequestBody()),
+        final response = await http.post(
+          url,
+          headers: headers,
+          body: jsonEncode(assistantConfig.createRequestBody()),
+        );
+
+        if (response.statusCode != 201) {
+          final exception = VapiStartCallException(
+              'Failed to create call (${response.statusCode}): ${response.body}');
+
+          // Don't retry client errors (4xx) - these indicate invalid requests
+          // that won't succeed on retry (bad auth, validation errors, etc.)
+          if (response.statusCode >= 400 && response.statusCode < 500) {
+            throw exception;
+          }
+
+          // Retry server errors (5xx) - these might be transient
+          throw exception;
+        }
+
+        final data = jsonDecode(response.body) as Map<String, dynamic>;
+        if (data['webCallUrl'] == null) {
+          throw const VapiStartCallException('Call URL not found in response');
+        }
+
+        return data;
+      },
+      config: RetryConfig(
+        maxRetries: 3,
+        initialDelay: const Duration(milliseconds: 500),
+        backoffMultiplier: 2.0,
+        maxDelay: const Duration(seconds: 10),
+        retryIf: (error) {
+          // Retry on network/connection errors
+          if (error is SocketException ||
+              error is TimeoutException ||
+              error is http.ClientException) {
+            return true;
+          }
+
+          // Retry on VapiStartCallException only if it's a server error (5xx)
+          // Client errors (4xx) are already excluded in the operation above
+          if (error is VapiStartCallException) {
+            final errorMsg = error.details?.toString() ?? error.message;
+            // If status code is in error message and it's 5xx, retry
+            if (errorMsg.contains('(5')) {
+              return true;
+            }
+          }
+
+          return false;
+        },
+      ),
+      onRetry: (attempt, error) {
+        // Log retry attempts for debugging
+        // You can add your logging mechanism here
+        // print('Retrying API call... attempt $attempt of 3. Error: $error');
+      },
     );
-
-    if (response.statusCode != 201) {
-      throw VapiStartCallException('Failed to create call: ${response.body}');
-    }
-
-    final data = jsonDecode(response.body) as Map<String, dynamic>;
-    if (data['webCallUrl'] == null) {
-      throw const VapiStartCallException('Call URL not found in response');
-    }
-
-    return data;
   }
 
   /// Creates a Daily CallClient with retry logic.
